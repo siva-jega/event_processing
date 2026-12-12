@@ -25,6 +25,11 @@ class KafkaService:
         cls._producer = prod
 
     @classmethod
+    def is_ready(cls) -> bool:
+        """True once the Kafka producer has been started."""
+        return cls._producer is not None
+
+    @classmethod
     async def send_event_to_kafka(cls, payload: dict):
         """Send message to Kafka without waiting for confirmation."""
         try:
