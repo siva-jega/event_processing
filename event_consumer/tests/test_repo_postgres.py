@@ -35,8 +35,8 @@ def test_insert_is_idempotent_on_event_id():
             cur.execute("DELETE FROM events WHERE event_id = 'it-evt-1'")
         conn.commit()
 
-    insert_events(rows, get_conn)
-    insert_events(rows, get_conn)  # duplicate delivery from Kafka
+    assert insert_events(rows, get_conn) == 1
+    assert insert_events(rows, get_conn) == 0  # duplicate delivery from Kafka
 
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM events WHERE event_id = 'it-evt-1'")

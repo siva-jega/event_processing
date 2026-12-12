@@ -33,9 +33,12 @@ async def lifespan(app):
     except Exception as e:
         print(f"Failed to initialize Kafka producer: {e}")
 
-    yield
-    if producer:
-        await producer.stop()
+    try:
+        yield
+    finally:
+        kafka_service.set_producer(None)
+        if producer:
+            await producer.stop()
 
 app = FastAPI(title="ingestion-service", lifespan=lifespan)
 

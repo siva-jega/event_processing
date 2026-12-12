@@ -64,7 +64,6 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
     ports:
       - "8004:8004"
-      - "8005:8005"
     # Performance resources
     deploy:
       resources:
@@ -77,6 +76,7 @@ services:
     command: ["sh", "-c", "python /workspace/docker/wait_for_services.py --services kafka:9092 --timeout 120 && python -m uvicorn main:app --host 0.0.0.0 --port 8004"]
 
   consumer:
+    restart: on-failure
     build:
       context: ..
       dockerfile: event_consumer/Dockerfile

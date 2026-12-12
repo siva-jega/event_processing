@@ -17,7 +17,7 @@ flowchart LR
     I -->|topic: events| K[(Kafka)]
     K --> W[Event consumer<br/>batching + retries]
     W -->|idempotent upsert| P[(Postgres<br/>events)]
-    W -.->|after 3 failed retries| D[(topic: events-dlq)]
+    W -.->|after 3 failed attempts| D[(topic: events-dlq)]
     P --> A[Analytics API<br/>FastAPI]
     A <--> R[(Redis cache)]
     P --> S[Superset dashboards]
@@ -26,16 +26,16 @@ flowchart LR
 
 | Service | Port (host) | Responsibility |
 |---|---|---|
-| `ingestion_service` | `8004` API, `8005` metrics | Validates events and publishes them to Kafka. Returns **503** instead of silently dropping events when Kafka is unavailable. |
-| `event_consumer` | `8003` metrics | Consumes in batches (500 events or 0.5 s), retries with exponential backoff, sends poison batches to a dead-letter topic. |
-| `analytics_service` | `8002` API | Count, top events, active users and per-user history, with Redis caching (30–60 s). |
+| `ingestion_service` | `8004` API and metrics | Returns a receipt after Kafka acknowledges the event. Its ID matches the database key. Returns **503** when delivery cannot be confirmed. |
+| `event_consumer` | `8003` metrics | Polls up to 500 records with a 0.5 s timeout. Retries failed writes and waits for dead-letter acknowledgements. |
+| `analytics_service` | `8002` API | Count, top events, active users and per-user history, with Redis caching (30â€“60 s). |
 | Superset | `8088` | Dashboards on the `events` table |
 
 ### Design decisions
 
 - **Idempotent writes.** `event_id` is a SHA-256 of user, event, timestamp and metadata, and inserts use `ON CONFLICT DO NOTHING`. Kafka's at-least-once redelivery can't create duplicate rows (covered by an integration test).
 - **Batching.** Records are parsed concurrently and written with a single `execute_values` call per batch, off the event loop (`asyncio.to_thread`).
-- **Failure isolation.** Bad records are skipped and logged without failing the batch. Batches that fail three times go to `events-dlq`.
+- **Failure isolation.** Bad records are skipped and logged without failing the batch. Batches that fail three times go to `events-dlq`. The consumer commits the next offset per partition only after a successful write or confirmed dead-letter delivery. If either the dead-letter send or the offset commit fails, the consumer exits and Compose restarts it.
 - **Timezone-safe analytics.** All queries use timezone-aware timestamps. Timestamps without an offset in the API are treated as UTC.
 
 ## Quick start (Docker)
@@ -43,13 +43,12 @@ flowchart LR
 Requires Docker with Compose v2.
 
 ```bash
-cd docker
-docker compose up --build
+docker compose -f docker/docker-compose.yml up --build
 ```
 
 Wait until `ingestion`, `consumer` and `analytics` log that they're running (each one waits for Kafka/Postgres first). The `events_db` database and `events` table are created automatically.
 
-Send events and query them:
+From a second terminal at the repository root, send events and query them.
 
 ```bash
 pip install aiohttp
@@ -77,7 +76,7 @@ Open <http://localhost:8088>, log in, and add a database with the URI `postgresq
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/events` | `{"user_id": "u1", "event_name": "page_view", "timestamp": "2026-01-01T10:00:00Z", "metadata": {}}` → `202 {"status": "accepted", "event_id": "<sha256>"}`; `503` if Kafka is down; `422` on invalid payload |
+| POST | `/events` | `{"user_id": "u1", "event_name": "page_view", "timestamp": "2026-01-01T10:00:00Z", "metadata": {}}` â†’ `202 {"status": "accepted", "event_id": "<sha256>"}`; `503` if Kafka is down; `422` on invalid payload |
 | GET | `/health` | `{"status": "healthy", "kafka_ready": true}` |
 | GET | `/metrics` | Prometheus |
 
@@ -100,12 +99,12 @@ python load_test.py        # 250 requests/s for 30 s against the ingestion API; 
 
 ## Tests
 
-Each service has its own test suite. The Postgres integration tests run when `POSTGRES_HOST` is set (CI starts a Postgres container):
+Each service has its own test suite. Install [uv](https://github.com/astral-sh/uv) for the commands below. The Postgres integration tests run when `POSTGRES_HOST` is set (CI starts a Postgres container):
 
 ```bash
 cd ingestion_service       # or event_consumer / analytics_service
-python -m venv .venv && source .venv/bin/activate
-pip install . pytest httpx
+uv venv && source .venv/bin/activate
+uv pip install -r pyproject.toml pytest httpx
 POSTGRES_HOST=localhost python -m pytest -q
 ```
 
@@ -126,7 +125,7 @@ Each service folder has its own README with deeper notes.
 
 ## Limitations and next steps
 
-- The consumer uses Kafka auto-commit, so offsets can be committed before a batch is written. Manual commits after a successful insert would give at-least-once end to end.
+- A crash after a write and before an offset commit can replay a batch. Database inserts are idempotent. Dead-letter consumers should also handle duplicates. Invalid records are logged and skipped.
 - No authentication on the APIs yet. It's meant for a private network.
 - Prometheus and Grafana aren't part of the compose stack. The services expose `/metrics` for an external scraper.
 

@@ -60,3 +60,4 @@ async def process_batch(
         logger.info("inserted %s rows", inserted)
     except Exception:
         logger.exception("failed to insert rows (repo)")
+        raise

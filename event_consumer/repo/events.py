@@ -13,7 +13,7 @@ def insert_events(rows, get_conn):
         get_conn: a contextmanager that yields a DB connection (e.g., from config.get_conn)
 
     Returns:
-        int: number of rows attempted to insert (len(rows))
+        int: number of newly inserted rows, excluding redeliveries
     """
     if not rows:
         return 0
@@ -21,14 +21,14 @@ def insert_events(rows, get_conn):
     tracer = trace.get_tracer("event-consumer.repo")
     sql = (
         "INSERT INTO events (event_id, user_id, event_name, metadata, timestamp)"
-        " VALUES %s ON CONFLICT (event_id) DO NOTHING"
+        " VALUES %s ON CONFLICT (event_id) DO NOTHING RETURNING event_id"
     )
 
     with get_conn() as conn:
         try:
             with conn.cursor() as cur:
                 with tracer.start_as_current_span("db.insert_events"):
-                    execute_values(cur, sql, rows)
+                    inserted = execute_values(cur, sql, rows, fetch=True)
             conn.commit()
         except Exception:
             logger.exception("failed to insert rows in repo")
@@ -38,4 +38,4 @@ def insert_events(rows, get_conn):
                 pass
             raise
 
-    return len(rows)
+    return len(inserted)

@@ -13,7 +13,7 @@ psycopg2 = pytest.importorskip("psycopg2")
 
 def _connect():
     return psycopg2.connect(
-        host=os.environ["POSTGRES_HOST"], user=os.getenv("POSTGRES_USER", "postgres"),
+        host=os.environ["POSTGRES_HOST"], port=os.getenv("POSTGRES_PORT", "5432"), user=os.getenv("POSTGRES_USER", "postgres"),
         password=os.getenv("POSTGRES_PASSWORD", "postgres"), dbname=os.getenv("POSTGRES_DB", "events_db"),
     )
 

@@ -14,7 +14,7 @@ async def init_kafka_producer(settings, kafka_service):
     Returns:
         AIOKafkaProducer: Started producer instance
     """
-    producer = AIOKafkaProducer(bootstrap_servers=settings.KAFKA_SERVER)
+    producer = AIOKafkaProducer(bootstrap_servers=settings.KAFKA_SERVER, acks="all")
     await producer.start()
     kafka_service.set_producer(producer)
     logger.info("aiokafka producer started")

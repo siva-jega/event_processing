@@ -1,7 +1,7 @@
 [project]
 name = "event-consumer"
 version = "0.1.0"
-description = "Add your description here"
+description = "Kafka consumer with idempotent PostgreSQL writes and acknowledged dead-letter delivery"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
