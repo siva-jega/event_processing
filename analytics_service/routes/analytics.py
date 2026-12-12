@@ -1,5 +1,6 @@
 """Analytics routes."""
 
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Depends
 from prometheus_client import Counter
 import json
@@ -18,12 +19,19 @@ settings = get_settings()
 queries_count = Counter("analytics_queries_total", "Total analytics queries")
 
 
+def _as_utc(value: datetime) -> datetime:
+    """Treat timestamps without an offset as UTC."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 @router.get("/events/count")
-def events_count(from_ts: str, to_ts: str, repo: EventsRepo = Depends(get_events_repo)):
-    """Get total event count within a time range."""
+def events_count(from_ts: datetime, to_ts: datetime, repo: EventsRepo = Depends(get_events_repo)):
+    """Get total event count within a time range (ISO-8601; naive values are UTC)."""
     queries_count.inc()
+    if _as_utc(from_ts) > _as_utc(to_ts):
+        raise HTTPException(status_code=400, detail="from_ts must be earlier than to_ts")
     try:
-        count = repo.get_event_count(from_ts, to_ts)
+        count = repo.get_event_count(_as_utc(from_ts).isoformat(), _as_utc(to_ts).isoformat())
         return {"count": count}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -60,7 +68,9 @@ async def active_users(
             hours = ceil(minutes / 60)
         else:
             hours = 24
-
+    except ValueError:
+        raise HTTPException(status_code=400, detail="window must look like '24h' or '90m'") from None
+    try:
         cache_key = f"active_users:{window}"
         cached = await get_cache(cache_key)
         if cached:

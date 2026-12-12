@@ -43,9 +43,10 @@ class EventsRepo:
         return [{"event_name": r[0], "count": r[1]} for r in rows]
 
     def get_active_users(self, window_hours: int = 24) -> int:
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
 
-        since = datetime.utcnow() - timedelta(hours=window_hours)
+        # Timezone-aware so the comparison is correct regardless of the DB server's TimeZone setting.
+        since = datetime.now(timezone.utc) - timedelta(hours=window_hours)
 
         @with_cursor()
         def _inner(self):
