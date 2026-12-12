@@ -62,11 +62,6 @@ services:
       KAFKA_SERVER: kafka:9092
       KAFKA_TOPIC: events
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
-      POSTGRES_HOST: postgres
-      POSTGRES_DB: events_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      PORT: 8001
     ports:
       - "8004:8004"
       - "8005:8005"
