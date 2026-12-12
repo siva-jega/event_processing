@@ -1,6 +1,4 @@
 from fastapi import FastAPI
-import logging
-from prometheus_client import start_http_server
 
 # OpenTelemetry
 from opentelemetry import trace
@@ -34,7 +32,7 @@ async def lifespan(app):
         producer = await init_kafka_producer(settings, kafka_service)
     except Exception as e:
         print(f"Failed to initialize Kafka producer: {e}")
-    
+
     yield
     if producer:
         await producer.stop()

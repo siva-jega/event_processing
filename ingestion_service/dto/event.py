@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 class Event(BaseModel):
     """Data Transfer Object for incoming events.
-    
+
     Attributes:
         user_id (str): Unique identifier for the user
         event_name (str): Name of the event

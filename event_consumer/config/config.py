@@ -10,8 +10,8 @@ class Settings(BaseSettings):
 
     OTEL_EXPORTER_OTLP_ENDPOINT: str = "http://otel-collector:4318"
 
-    BATCH_SIZE: int = 500  
-    BATCH_TIMEOUT: float = 0.5  
+    BATCH_SIZE: int = 500
+    BATCH_TIMEOUT: float = 0.5
 
     MAX_CONNECTIONS: int = 20
     CONNECTION_TIMEOUT: float = 30.0

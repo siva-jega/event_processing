@@ -6,11 +6,11 @@ logger = logging.getLogger("ingestion")
 
 async def init_kafka_producer(settings, kafka_service):
     """Initialize Kafka producer and inject into kafka_service.
-    
+
     Args:
         settings: Settings object with Kafka configuration
         kafka_service: KafkaService singleton instance
-        
+
     Returns:
         AIOKafkaProducer: Started producer instance
     """

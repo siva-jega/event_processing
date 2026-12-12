@@ -7,11 +7,11 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 
 def init_tracer(settings, service_name: str = "event-consumer"):
     """Initialize OTEL tracer provider and return a tracer instance.
-    
+
     Args:
         settings: Settings object with OTEL_EXPORTER_OTLP_ENDPOINT
         service_name: Service name for the tracer resource
-        
+
     Returns:
         A configured tracer instance
     """

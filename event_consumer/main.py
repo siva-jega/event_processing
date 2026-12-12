@@ -4,9 +4,9 @@ import logging
 from prometheus_client import Counter, start_http_server
 
 from config.config import (
-    get_settings, 
-    create_consumer, 
-    create_dlq_producer, 
+    get_settings,
+    create_consumer,
+    create_dlq_producer,
     init_tracer,
     get_conn,
     ensure_table
@@ -28,7 +28,7 @@ async def main():
     logger.info("metrics available on %s", settings.METRICS_PORT)
 
     consumer = create_consumer(settings)
-    
+
     with get_conn() as conn:
         ensure_table(conn)
 
@@ -46,7 +46,7 @@ async def main():
                 await process_batch(batch_to_proc, get_conn)
                 return
             except Exception as e:
-                if attempt == 2:  
+                if attempt == 2:
                     logger.exception("batch processing failed after retries, sending to DLQ: %s", e)
                     for failed_msg in batch_to_proc:
                         try:
@@ -55,7 +55,7 @@ async def main():
                         except Exception:
                             logger.exception("failed to send to dlq")
                 else:
-                    wait_time = 2 ** attempt  
+                    wait_time = 2 ** attempt
                     logger.warning(f"batch processing failed (attempt {attempt + 1}), retrying in {wait_time}s")
                     await asyncio.sleep(wait_time)
 
@@ -69,13 +69,13 @@ async def main():
                     await _process_batch_with_retry(batch)
                     batch = []
                     last_flush = now
-            
+
             if batch:
                 await _process_batch_with_retry(batch)
                 batch = []
-            
-            await asyncio.sleep(0.1) 
-            
+
+            await asyncio.sleep(0.1)
+
     except KeyboardInterrupt:
         logger.info("shutting down consumer")
     finally:
