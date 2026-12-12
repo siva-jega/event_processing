@@ -1,0 +1,11 @@
+line-length = 120
+target-version = "py311"
+extend-exclude = ["docker/superset_config.py"]
+
+[lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# config packages re-export submodules after defining Settings to avoid circular imports
+"**/config/config.py" = ["E402"]

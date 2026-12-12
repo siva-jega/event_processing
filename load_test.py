@@ -6,7 +6,6 @@ Tests 200-300 events per second bursts
 
 import asyncio
 import aiohttp
-import json
 import time
 from datetime import datetime, timezone
 import statistics
@@ -48,12 +47,11 @@ async def run_load_test(target_rps=250, duration_seconds=30):
     """Run load test at target requests per second"""
     print(f"🚀 Starting load test: {target_rps} RPS for {duration_seconds} seconds")
 
-    semaphore = asyncio.Semaphore(target_rps * 2)  
+    semaphore = asyncio.Semaphore(target_rps * 2)
     results = []
 
     async with aiohttp.ClientSession() as session:
         start_time = time.time()
-        tasks = []
 
         event_id = 0
         while time.time() - start_time < duration_seconds:
@@ -103,7 +101,6 @@ async def run_load_test(target_rps=250, duration_seconds=30):
     print(f"   Failed Requests: {len(failed_requests)}")
     print(f"   Avg Response Time: {avg_response_time*1000:.1f}ms")
     print(f"   P95 Response Time: {p95_response_time*1000:.1f}ms")
-    print(f"   P95 Response Time: {p95_response_time*1000:.1f}ms")
 
     if failed_requests:
         print("\n❌ Sample Errors:")
@@ -111,7 +108,7 @@ async def run_load_test(target_rps=250, duration_seconds=30):
             print(f"   Event {error['event_id']}: {error.get('error', 'Unknown error')}")
 
     return {
-        "success": success_rate >= 95,  
+        "success": success_rate >= 95,
         "actual_rps": actual_rps,
         "success_rate": success_rate,
         "avg_response_time": avg_response_time,
