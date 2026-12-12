@@ -1,148 +1,135 @@
 # Event Processing Platform
 
-This repository contains a small event processing platform composed of three main services and supporting infrastructure:
+[![ci](https://github.com/siva-jega/event_processing/actions/workflows/ci.yml/badge.svg)](https://github.com/siva-jega/event_processing/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11-blue)
+![Kafka](https://img.shields.io/badge/Kafka-event%20streaming-231F20)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-1. Ingestion Service — accepts incoming HTTP event requests from clients and publishes them to Kafka.
-2. Event Consumer — consumes events from Kafka and persists them into Postgres.
-3. Analytics Service — reads events from Postgres and exposes analytics APIs (and the data that Superset dashboards use).
+A small, production-style **event analytics pipeline**: an HTTP ingestion API publishes events to Kafka, a batching consumer writes them to Postgres idempotently, and an analytics API serves cached aggregates that also feed Superset dashboards. Every service exports Prometheus metrics and OpenTelemetry traces.
 
-This top-level README explains how the services are connected, how to run the full stack with Docker Compose, how to run components locally, and useful operational tasks (load testing, backing up and deleting test rows, observability and troubleshooting).
+![Superset dashboard built on the events table](docs/charts.jpeg)
 
-## Architecture (high level)
+## Architecture
 
 ```mermaid
 flowchart LR
-Client["Clients"]
-Ingest["Ingestion Service"]
-Prom["Prometheus / OTEL"]
-Kafka["Kafka topic: events"]
-Consumer["Event Consumer"]
-Postgres["Postgres (public.events)"]
-Analytics["Analytics Service"]
-
-Client --> Ingest
-Ingest -- publishes to --> Kafka
-Ingest <--> Prom
-Kafka --> Consumer
-Consumer -->|writes| Postgres
-Analytics -->|reads| Postgres
-Analytics <--> Prom
+    C[Clients / load test] -->|POST /events| I[Ingestion API<br/>FastAPI + aiokafka]
+    I -->|topic: events| K[(Kafka)]
+    K --> W[Event consumer<br/>batching + retries]
+    W -->|idempotent upsert| P[(Postgres<br/>events)]
+    W -.->|after 3 failed retries| D[(topic: events-dlq)]
+    P --> A[Analytics API<br/>FastAPI]
+    A <--> R[(Redis cache)]
+    P --> S[Superset dashboards]
+    I & W & A -.-> O[OTel collector / Prometheus]
 ```
 
-## Dashboard snapshot
+| Service | Port (host) | Responsibility |
+|---|---|---|
+| `ingestion_service` | `8004` API, `8005` metrics | Validates events and publishes them to Kafka. Returns **503** instead of silently dropping events when Kafka is unavailable. |
+| `event_consumer` | `8003` metrics | Consumes in batches (500 events or 0.5 s), retries with exponential backoff, sends poison batches to a dead-letter topic. |
+| `analytics_service` | `8002` API | Count, top events, active users and per-user history, with Redis caching (30–60 s). |
+| Superset | `8088` | Dashboards on the `events` table |
 
-Below is a sample Superset dashboard screenshot showing event volumes and top event types.
+### Design decisions
 
-![Event processing dashboard](docs/charts.jpeg)
+- **Idempotent writes.** `event_id` is a SHA-256 of user, event, timestamp and metadata, and inserts use `ON CONFLICT DO NOTHING`. Kafka's at-least-once redelivery can't create duplicate rows (covered by an integration test).
+- **Batching.** Records are parsed concurrently and written with a single `execute_values` call per batch, off the event loop (`asyncio.to_thread`).
+- **Failure isolation.** Bad records are skipped and logged without failing the batch. Batches that fail three times go to `events-dlq`.
+- **Timezone-safe analytics.** All queries use timezone-aware timestamps. Timestamps without an offset in the API are treated as UTC.
 
+## Quick start (Docker)
 
-### Notes
-
-All three services expose health/metrics endpoints where applicable. Check each service README for details and ports.
-The platform is designed to run together in the provided Docker Compose setup for local development.
-
-## Key concepts and responsibilities
-
-⁠Ingestion Service
-  - Exposes a POST endpoint to accept event payloads from clients.
-  - Performs minimal validation/enrichment and publishes messages to Kafka.
-  - Exports request and producer metrics, and (optionally) traces via OTEL.
-
-Event Consumer
-  - Consumes from the configured Kafka topic and writes normalized rows into Postgres.
-  - Handles batching, retrying and writing to a dead-letter queue (if configured) on persistent errors.
-
-Analytics Service
-  - Reads persisted events in Postgres, provides aggregate endpoints, and is the recommended backend for dashboards.
-
-This will build the services and start the platform. Watch the logs to ensure dependent services (Postgres, Kafka) are healthy before the services start.
-
-## Quickstart — simple steps
-
-If you just want to bring the stack up and verify dashboards quickly, follow these minimal steps:
-
-1. Start the platform with Docker Compose
+Requires Docker with Compose v2.
 
 ```bash
 cd docker
 docker compose up --build
 ```
 
-2. Create the analytics database 
+Wait until `ingestion`, `consumer` and `analytics` log that they're running (each one waits for Kafka/Postgres first). The `events_db` database and `events` table are created automatically.
+
+Send events and query them:
 
 ```bash
-# inside repo root
-docker exec -it postgres psql -U postgres -c "CREATE DATABASE events_db;"
+pip install aiohttp
+python tools/send_events.py                       # 300 synthetic events across 30 users
+
+curl "http://localhost:8002/analytics/top-events?limit=5"
+curl "http://localhost:8002/analytics/users/active?window=24h"
+curl "http://localhost:8002/analytics/events/count?from_ts=2026-01-01T00:00:00Z&to_ts=2030-01-01T00:00:00Z"
 ```
 
-3. Run Superset migrations and initialization:
+### Dashboards (optional)
 
 ```bash
 docker exec -it superset superset db upgrade
-docker exec -it superset superset fab create-admin \
-  --username admin --firstname Superset --lastname Admin \
-  --email admin@superset.com --password admin123
+docker exec -it superset superset fab create-admin --username admin --firstname Admin \
+  --lastname User --email admin@example.com --password admin
 docker exec -it superset superset init
 ```
 
-4. In the Superset UI (http://localhost:8088) add a new database connection pointing at Postgres and the `events_db` database. Example SQLAlchemy URI (replace user/password if different):
+Open <http://localhost:8088>, log in, and add a database with the URI `postgresql://postgres:postgres@postgres:5432/events_db`. Then build charts on the `events` table. A Postman collection is in [`postman/`](postman/).
 
-```
-postgresql://postgres:postgres@postgres:5432/events_db
-```
+## API
 
-5. Import the Postman collection to exercise the APIs (Postman -> Import -> choose file):
+**Ingestion** (`http://localhost:8004`)
 
-```
-postman/Event_Processing_Platform.postman_collection.json
-```
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/events` | `{"user_id": "u1", "event_name": "page_view", "timestamp": "2026-01-01T10:00:00Z", "metadata": {}}` → `202 {"status": "accepted", "event_id": "<sha256>"}`; `503` if Kafka is down; `422` on invalid payload |
+| GET | `/health` | `{"status": "healthy", "kafka_ready": true}` |
+| GET | `/metrics` | Prometheus |
 
-6. Send bulk test events using the helper script
+**Analytics** (`http://localhost:8002`)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/analytics/events/count?from_ts=&to_ts=` | ISO-8601 timestamps. Values without an offset are UTC. |
+| GET | `/analytics/top-events?limit=5` | Cached 30 s |
+| GET | `/analytics/users/active?window=24h` | `24h` or `90m` style windows, cached 60 s |
+| GET | `/analytics/user/{user_id}/events?limit=10` | Most recent first |
+| GET | `/metrics` | Prometheus |
+
+## Load testing
 
 ```bash
-python tools/send_events.py
+pip install aiohttp
+python load_test.py        # 250 requests/s for 30 s against the ingestion API; prints success rate and p95 latency
 ```
 
-That’s it — after these steps you can create charts in Superset using the connected Postgres datasource and verify the pipeline end-to-end.
+## Tests
 
-### Notes
-⁠If you need to rebuild after code changes: ⁠ docker compose up --build --force-recreate <service> ⁠
-The Compose file in ⁠ docker/docker-compose.yml ⁠ defines the service names and environment variables. Use those names when connecting services from inside Docker (for example, ⁠ postgres ⁠ is usually the Postgres host inside the Compose network).
+Each service has its own test suite. The Postgres integration tests run when `POSTGRES_HOST` is set (CI starts a Postgres container):
 
-## Load testing and sending test events
+```bash
+cd ingestion_service       # or event_consumer / analytics_service
+python -m venv .venv && source .venv/bin/activate
+pip install . pytest httpx
+POSTGRES_HOST=localhost python -m pytest -q
+```
 
-⁠There is a load test script ⁠ load_test.py ⁠ in the repo root. It can generate a configurable RPS for a duration against the ingestion endpoint.
-⁠A helper script ⁠ tools/send_events.py ⁠ was added to send batches of synthetic events (e.g., 300 events across 30 users). Use these scripts from the host while the Docker stack is running.
+CI runs `ruff`, validates the compose file and runs all three suites on every push.
 
-Example (PowerShell) to send 300 events (the helper script uses ⁠ http://localhost:8004/events ⁠ by default):
+## Repository layout
 
-⁠ powershell
-python .\tools\send_events.py
- ⁠
+```text
+ingestion_service/   FastAPI ingestion API (routes, DTOs, aiokafka producer)
+event_consumer/      Kafka consumer, batch processor, Postgres repository, DLQ
+analytics_service/   FastAPI analytics API, EventsRepo, Redis cache
+docker/              docker-compose stack, OTel collector config, Superset image
+tools/send_events.py synthetic event generator
+load_test.py         async load test
+```
 
-If you use the load test, start conservatively and increase RPS after verifying the pipeline can handle it.
+Each service folder has its own README with deeper notes.
 
-## Observability
+## Limitations and next steps
 
-⁠Metrics: Each service exposes ⁠ /metrics ⁠ (Prometheus ⁠ prometheus_client ⁠) where configured. Use the Prometheus job/target to scrape these.
-Tracing: The stack can be configured to export traces to an OTEL collector (check ⁠ OTEL_EXPORTER_OTLP_ENDPOINT ⁠ in service configs).
-Superset: Superset runs in Docker (if enabled) and can connect to the analytics DB for dashboards; when configuring Superset inside Docker, use the internal ⁠ postgres ⁠ hostname.
+- The consumer uses Kafka auto-commit, so offsets can be committed before a batch is written. Manual commits after a successful insert would give at-least-once end to end.
+- No authentication on the APIs yet. It's meant for a private network.
+- Prometheus and Grafana aren't part of the compose stack. The services expose `/metrics` for an external scraper.
 
-## Links to service READMEs
+## License
 
-1. ![Ingestion service README](ingestion_service/README.md) ⁠ — details for the ingestion service (run, config, observability).
-2. ![Event Consumer README](event_consumer/README.md) ⁠ — details for the consumer (batching, database write patterns, DLQ behavior).
-3. ![Analytics Service README](analytics_service/README.md) ⁠ — reference for analytics endpoints and dashboard wiring.
-
-## API endpoints:
-
-1. Ingestion: POST http://localhost:8001/events
-2. Analytics: GET http://localhost:8002/analytics/events/count?from_ts=...&to_ts=...
-
-## Schema:
-events table: event_id (PK), user_id, event_name, metadata (jsonb), timestamp, processed_at
-
-## Observability and tracing
-
-1. ⁠An OpenTelemetry Collector is included in ⁠ docker/docker-compose.yml ⁠ (service ⁠ otel-collector ⁠).
-2. Services send traces to the collector using OTLP (HTTP endpoint at ⁠ http://otel-collector:4318 ⁠).
+[MIT](LICENSE)
